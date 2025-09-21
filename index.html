@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Pizarra bonita</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      background: #f0f2f5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px;
+      background: #fff;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+      border-radius: 10px;
+      margin: 15px 0;
+    }
+
+    .toolbar button, .toolbar input[type="color"], .toolbar input[type="range"] {
+      padding: 6px 12px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      cursor: pointer;
+      background: #fff;
+      transition: all 0.2s;
+    }
+
+    .toolbar button:hover {
+      background: #f0f0f0;
+      border-color: #aaa;
+    }
+
+    .toolbar button.active {
+      border: 2px solid #3b82f6;
+      background: #e0f0ff;
+    }
+
+    canvas {
+      border-radius: 12px;
+      box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+      background: white;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="toolbar">
+    <button data-tool="free" class="active">✏️ Libre</button>
+    <button data-tool="rect">▭ Rectángulo</button>
+    <button data-tool="square">▢ Cuadrado</button>
+    <button data-tool="circle">◯ Círculo</button>
+    <button data-tool="triangle">▲ Triángulo</button>
+    <input type="color" id="color" value="#000000">
+    <input type="range" id="size" min="1" max="30" value="3">
+    <button id="undo">↶ Deshacer</button>
+    <button id="redo">↷ Rehacer</button>
+    <button id="clear">🗑 Limpiar</button>
+    <button id="save">💾 Guardar</button>
+  </div>
+
+  <canvas id="canvas" width="900" height="500"></canvas>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const color = document.getElementById("color");
+    const size = document.getElementById("size");
+    const undoBtn = document.getElementById("undo");
+    const redoBtn = document.getElementById("redo");
+    const clearBtn = document.getElementById("clear");
+    const saveBtn = document.getElementById("save");
+
+    let tool = "free", drawing = false, startX, startY, path = [];
+    const actions = [], redoStack = [];
+    const bgColor = "#f3f4f6";
+
+    // seleccionar herramienta
+    document.querySelectorAll("[data-tool]").forEach(b=>{
+      b.onclick=()=>{
+        tool=b.dataset.tool;
+        document.querySelectorAll(".toolbar button").forEach(btn=>btn.classList.remove("active"));
+        b.classList.add("active");
+      }
+    });
+
+    function drawAction(a){
+      ctx.strokeStyle = a.color;
+      ctx.lineWidth = a.size;
+      ctx.beginPath();
+      if(a.type==="path"){
+        ctx.moveTo(a.data[0].x,a.data[0].y);
+        a.data.forEach(p=>ctx.lineTo(p.x,p.y));
+      } else if(a.type==="rect"||a.type==="square"){
+        ctx.strokeRect(a.data.x,a.data.y,a.data.w,a.data.h);
+      } else if(a.type==="circle"){
+        ctx.arc(a.data.cx,a.data.cy,a.data.r,0,Math.PI*2);
+      } else if(a.type==="triangle"){
+        const d = a.data;
+        ctx.moveTo(d.x1,d.y1);
+        ctx.lineTo(d.x2,d.y2);
+        ctx.lineTo(d.x3,d.y3);
+        ctx.closePath();
+      }
+      ctx.stroke();
+    }
+
+    function redraw(preview=null){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      actions.forEach(drawAction);
+      if(preview) drawAction(preview);
+    }
+
+    function addAction(a){ actions.push(a); redoStack.length=0; redraw(); }
+
+    function getPos(e){
+      const rect = canvas.getBoundingClientRect();
+      const t = e.touches ? e.touches[0] : e;
+      return {x:t.clientX - rect.left, y:t.clientY - rect.top};
+    }
+
+    function start(e){
+      drawing = true;
+      const p = getPos(e);
+      startX = p.x; startY = p.y;
+      if(tool==="free") path = [p];
+    }
+
+    function move(e){
+      if(!drawing) return;
+      const p = getPos(e);
+      if(tool==="free"){
+        path.push(p);
+        redraw({type:"path",data:path,color:color.value,size:+size.value});
+      } else {
+        const sx=startX, sy=startY, ex=p.x, ey=p.y;
+        let preview=null;
+        if(tool==="rect"||tool==="square"){
+          let w=ex-sx, h=ey-sy;
+          if(tool==="square"){ let s=Math.min(Math.abs(w),Math.abs(h)); w=s*Math.sign(w); h=s*Math.sign(h);}
+          preview = {type:tool, data:{x:sx,y:sy,w,h}, color:color.value,size:+size.value};
+        } else if(tool==="circle"){
+          const r=Math.hypot(ex-sx,ey-sy);
+          preview={type:"circle", data:{cx:sx,cy:sy,r}, color:color.value,size:+size.value};
+        } else if(tool==="triangle"){
+          preview={type:"triangle", data:{x1:sx,y1:sy,x2:ex,y2:ey,x3:(sx+ex)/2, y3:sy-50}, color:color.value,size:+size.value};
+        }
+        redraw(preview);
+      }
+    }
+
+    function end(e){
+      if(!drawing) return;
+      drawing = false;
+      const p = getPos(e);
+      if(tool==="free"&&path.length>1) addAction({type:"path",data:path,color:color.value,size:+size.value});
+      else if(tool==="rect"||tool==="square"){
+        let w=p.x-startX, h=p.y-startY;
+        if(tool==="square"){ let s=Math.min(Math.abs(w),Math.abs(h)); w=s*Math.sign(w); h=s*Math.sign(h);}
+        addAction({type:tool,data:{x:startX,y:startY,w,h},color:color.value,size:+size.value});
+      } else if(tool==="circle"){
+        const r=Math.hypot(p.x-startX,p.y-startY);
+        addAction({type:"circle",data:{cx:startX,cy:startY,r},color:color.value,size:+size.value});
+      } else if(tool==="triangle"){
+        addAction({type:"triangle",data:{x1:startX,y1:startY,x2:p.x,y2:p.y,x3:(startX+p.x)/2,y3:startY-50},color:color.value,size:+size.value});
+      }
+    }
+
+    // mouse
+    canvas.addEventListener("mousedown", start);
+    canvas.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", end);
+
+    // touch
+    canvas.addEventListener("touchstart", start,{passive:false});
+    canvas.addEventListener("touchmove", e=>{move(e); e.preventDefault();},{passive:false});
+    canvas.addEventListener("touchend", end);
+
+    // botones
+    undoBtn.onclick=()=>{if(actions.length){redoStack.push(actions.pop());redraw();}};
+    redoBtn.onclick=()=>{if(redoStack.length){actions.push(redoStack.pop());redraw();}};
+    clearBtn.onclick=()=>{actions.length=0; redoStack.length=0; redraw();};
+
+    saveBtn.onclick=()=>{
+      const tmp = document.createElement("canvas");
+      tmp.width = canvas.width;
+      tmp.height = canvas.height;
+      const tctx = tmp.getContext("2d");
+
+      // Pintar fondo
+      tctx.fillStyle = bgColor;
+      tctx.fillRect(0,0,tmp.width,tmp.height);
+
+      // Dibujar contenido
+      tctx.drawImage(canvas,0,0);
+
+      // Guardar imagen
+      const a = document.createElement("a");
+      a.href = tmp.toDataURL();
+      a.download = "pizarra.png";
+      a.click();
+    };
+  </script>
+</body>
+</html>
